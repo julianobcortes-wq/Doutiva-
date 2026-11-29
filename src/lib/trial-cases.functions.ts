@@ -1,22 +1,22 @@
 import { createServerFn } from "@tanstack/react-start";
-import { FALLBACK_CASES, loadDailyCases, type DailyCase } from "@/lib/daily-case";
+import type { DailyCase } from "@/lib/daily-case";
 import {
+  arrangeTrialOptions,
   createTrialRateLimiter,
   gradeActiveTrialCase,
+  pickBuiltInTrialCases,
   resolveTrialTheme,
   selectTrialCases,
   toPublicTrialCase,
   TRIAL_CACHE_TTL_MS,
   TRIAL_CASE_COUNT,
+  TRIAL_CASE_KEYS,
   validateTrialGradeInput,
   type TopicMeta,
   type TrialCasePublic,
   type TrialCaseRecord,
   type TrialGradeResult,
 } from "@/lib/trial-cases";
-
-// TODO(Juliano): escolher os 3 casos de entrada
-export const TRIAL_CASE_KEYS: readonly string[] = [];
 
 type CachedTrialPool = {
   expiresAt: number;
@@ -26,9 +26,7 @@ type CachedTrialPool = {
 let cachedTrialPool: CachedTrialPool | null = null;
 const gradeRateLimiter = createTrialRateLimiter();
 
-async function loadTopicMapReadOnly(
-  lessonIds: string[],
-): Promise<Map<string, TopicMeta[]>> {
+async function loadTopicMapReadOnly(lessonIds: string[]): Promise<Map<string, TopicMeta[]>> {
   const map = new Map<string, TopicMeta[]>();
   if (lessonIds.length === 0) return map;
 
@@ -37,7 +35,10 @@ async function loadTopicMapReadOnly(
     const db = supabaseAdmin as unknown as {
       from: (table: string) => {
         select: (cols: string) => {
-          in: (col: string, vals: string[]) => PromiseLike<{ data: unknown[] | null; error: unknown }>;
+          in: (
+            col: string,
+            vals: string[],
+          ) => PromiseLike<{ data: unknown[] | null; error: unknown }>;
         };
       };
     };
@@ -84,16 +85,25 @@ async function loadActiveTrialCases(now = Date.now()): Promise<TrialCaseRecord[]
     return cachedTrialPool.cases;
   }
 
+  // Import dinâmico: os casos embutidos trazem o gabarito e não podem entrar no código que vai
+  // para o navegador (este arquivo é importado pela página para chamar as funções abaixo).
+  const { FALLBACK_CASES, loadDailyCases } = await import("@/lib/daily-case");
   const { hasServiceRole } = await import("@/integrations/supabase/publishable.server");
   let pool: DailyCase[] = [];
   let topicMap = new Map<string, TopicMeta[]>();
 
-  if (hasServiceRole()) {
+  // Casos de entrada fixos e embutidos: servidos direto, sem depender do banco.
+  const builtIn = pickBuiltInTrialCases(FALLBACK_CASES, TRIAL_CASE_KEYS, TRIAL_CASE_COUNT);
+  if (builtIn) {
+    pool = builtIn;
+  } else if (hasServiceRole()) {
     try {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
       const { loadFullClinicalCase } = await import("@/lib/lesson-case-keys.server");
 
-      const published = await loadDailyCases(supabaseAdmin as any);
+      const published = await loadDailyCases(
+        supabaseAdmin as unknown as Parameters<typeof loadDailyCases>[0],
+      );
       const dbOnly = published.filter((item) => !item.key.startsWith("static-"));
 
       const enriched: DailyCase[] = [];
@@ -132,7 +142,9 @@ async function loadActiveTrialCases(now = Date.now()): Promise<TrialCaseRecord[]
     };
   });
 
-  const selected = selectTrialCases(enrichedPool, TRIAL_CASE_KEYS, TRIAL_CASE_COUNT);
+  const selected = arrangeTrialOptions(
+    selectTrialCases(enrichedPool, TRIAL_CASE_KEYS, TRIAL_CASE_COUNT),
+  );
 
   cachedTrialPool = {
     expiresAt: now + TRIAL_CACHE_TTL_MS,
