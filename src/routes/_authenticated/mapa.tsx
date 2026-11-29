@@ -16,6 +16,11 @@ import {
   mapProgressPct,
 } from "@/lib/brain/map-interview";
 import { trackProduct } from "@/lib/tracking";
+import {
+  parseSavedTrialResult,
+  TRIAL_RESULT_META_KEY,
+  type SavedTrialResult,
+} from "@/lib/trial-result";
 
 export const Route = createFileRoute("/_authenticated/mapa")({
   head: () => ({
@@ -23,8 +28,7 @@ export const Route = createFileRoute("/_authenticated/mapa")({
       { title: "Mapa clínico — Doutiva" },
       {
         name: "description",
-        content:
-          "Responda 8 perguntas clínicas e monte sua trilha pessoal na Doutiva.",
+        content: "Responda 8 perguntas clínicas e monte sua trilha pessoal na Doutiva.",
       },
       { property: "og:title", content: "Mapa clínico — Doutiva" },
       { property: "og:type", content: "website" },
@@ -59,6 +63,12 @@ async function authHeader() {
 
 function MapaPage() {
   const qc = useQueryClient();
+  const { user } = Route.useRouteContext();
+  // Amostra de 3 casos feita na página de campanha antes de criar o acesso (só leitura).
+  const savedTrial = useMemo(
+    () => parseSavedTrialResult(user?.user_metadata?.[TRIAL_RESULT_META_KEY]),
+    [user],
+  );
   const loadMap = useServerFn(getMyMasteryMap);
   const mapQuery = useQuery({
     queryKey: ["mastery-map"],
@@ -220,12 +230,15 @@ function MapaPage() {
 
       {mode === "map" ? (
         <section className="mt-10">
+          {savedTrial && !loadingMap && !map?.ready && <SavedTrialCard result={savedTrial} />}
           {loadingMap ? (
             <p className="text-sm text-muted-foreground">Lendo sua memória no cérebro…</p>
           ) : mapQuery.isError ? (
             <div className="border border-border/60 px-5 py-8 text-sm text-muted-foreground">
               <p className="font-medium text-foreground">Não foi possível carregar seu mapa.</p>
-              <p className="mt-2">Atualize a página. Se o erro continuar, comece a entrevista abaixo.</p>
+              <p className="mt-2">
+                Atualize a página. Se o erro continuar, comece a entrevista abaixo.
+              </p>
               <Button className="mt-4 gap-2" onClick={startInterview} disabled={turn.isPending}>
                 <Sparkles className="h-4 w-4" />
                 Iniciar mapa · {MAP_INTERVIEW_QUESTIONS} perguntas
@@ -363,6 +376,40 @@ function MapaPage() {
           </form>
         </section>
       )}
+    </div>
+  );
+}
+
+/**
+ * O "primeiro mapa" que o médico pediu para salvar ao criar o acesso. Fica à vista até o
+ * diagnóstico completo ficar pronto; depois o mapa de verdade toma o lugar.
+ */
+function SavedTrialCard({ result }: { result: SavedTrialResult }) {
+  return (
+    <div className="mb-8 border border-primary/25 bg-primary/5 px-5 py-5">
+      <p className="text-[10px] uppercase tracking-[0.25em] text-primary">Salvo na sua conta</p>
+      <h2 className="mt-1.5 font-serif text-2xl font-light leading-snug">Seu primeiro mapa</h2>
+      <ul className="mt-4 divide-y divide-border/60 border border-border/60 bg-background/50">
+        {result.items.map((item) => (
+          <li
+            key={item.theme}
+            className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+          >
+            <span className="min-w-0 font-medium text-foreground">{item.theme}</span>
+            <span
+              className={`shrink-0 border px-2 py-0.5 text-[10px] uppercase tracking-[0.2em] ${
+                item.mastered ? BAND_STYLE.green : BAND_STYLE.red
+              }`}
+            >
+              {item.mastered ? BAND_LABEL.green : BAND_LABEL.red}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3.5 text-sm leading-relaxed text-muted-foreground">
+        Amostra dos 3 casos que você resolveu antes de criar o acesso. As {MAP_INTERVIEW_QUESTIONS}{" "}
+        perguntas abaixo completam o mapa e montam a sua trilha.
+      </p>
     </div>
   );
 }
