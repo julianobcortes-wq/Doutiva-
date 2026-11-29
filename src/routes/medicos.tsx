@@ -1,17 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Flame,
-  Loader2,
-  Map as MapIcon,
-  Route as RouteIcon,
-  ShieldCheck,
-  Timer,
-} from "lucide-react";
+import { Flame, Loader2, Route as RouteIcon, ShieldCheck, Timer } from "lucide-react";
 import { getSupabase } from "@/integrations/supabase/client";
 import { isCookieBannerOpen, subscribeCookieBanner } from "@/components/cookie-consent";
 import { GoogleCrmStep } from "@/components/medicos/google-crm-step";
+import { CasePreview, DecisionPreview, MapPreview } from "@/components/medicos/product-preview";
 import { SaveMapForm } from "@/components/medicos/save-map-form";
 import {
   emptyTrialState,
@@ -69,7 +63,6 @@ const DURACAO_TESTE = "poucos minutos";
 const TEXTO_CTA = "Fazer 3 casos agora, grátis";
 const TEMPO_MAXIMO_CARGA_MS = 12_000;
 
-const MOSTRAR_TELAS = false; // TODO(Juliano): colocar as 3 imagens em public/medicos/ e trocar para true
 const MOSTRAR_CURADORIA = false; // TODO(Juliano): preencher a curadoria médica abaixo e trocar para true
 
 const SUBTITULO_PADRAO = "Uma trilha única, montada a partir das suas lacunas";
@@ -79,26 +72,34 @@ const SUBTITULOS_POR_CONTEUDO: Record<string, string> = {
   a3_diario: "Um caso clínico por dia, escolhido para o seu momento",
 };
 
-const TELAS_PRODUTO = [
-  {
-    src: "/medicos/tela-mapa.webp",
-    caption: "Seu mapa de lacunas",
-    width: 750,
-    height: 1334,
+/**
+ * Imagem do topo. É a mesma do anúncio em que o médico tocou (pelo utm_content), para a página
+ * continuar de onde o anúncio parou. São imagens da própria Doutiva, já usadas no site e nos
+ * anúncios, recortadas para celular (-m) e computador (-d) em public/medicos/.
+ */
+type HeroImage = { mobile: string; desktop: string; width: number; height: number };
+
+const HERO_ESCOLA: HeroImage = {
+  mobile: "/medicos/hero-escola-m.webp",
+  desktop: "/medicos/hero-escola-d.webp",
+  width: 819,
+  height: 1000,
+};
+const HERO_POR_CONTEUDO: Record<string, HeroImage> = {
+  a1_escola: HERO_ESCOLA,
+  a2_lacunas: {
+    mobile: "/medicos/hero-lacunas-m.webp",
+    desktop: "/medicos/hero-lacunas-d.webp",
+    width: 708,
+    height: 864,
   },
-  {
-    src: "/medicos/tela-caso.webp",
-    caption: "O caso clínico do dia",
-    width: 750,
-    height: 1334,
+  a3_diario: {
+    mobile: "/medicos/hero-diario-m.webp",
+    desktop: "/medicos/hero-diario-d.webp",
+    width: 819,
+    height: 1000,
   },
-  {
-    src: "/medicos/tela-trilha.webp",
-    caption: "Sua trilha",
-    width: 750,
-    height: 1334,
-  },
-] as const;
+};
 
 type CuradorSlot = {
   // TODO(Juliano): preencher nome, CRM/UF, especialidade e foto opcional de até 2 responsáveis pela curadoria
@@ -112,47 +113,35 @@ const CURADORIA: CuradorSlot[] = [
   // TODO(Juliano): adicionar até 2 responsáveis pela curadoria médica (foto opcional, nome, CRM/UF, especialidade)
 ];
 
-const HIGHLIGHTS = [
+/** Os 3 passos do teste. Cada um é mostrado com a miniatura da tela correspondente. */
+const PASSOS = [
   {
-    icon: MapIcon,
-    title: "Mapa das suas lacunas",
-    text: "Um diagnóstico com casos clínicos mostra o que você já domina e o que falta.",
+    title: "Leia o caso",
+    text: "Um paciente de consultório, com os exames.",
+    Preview: CasePreview,
   },
   {
-    icon: RouteIcon,
-    title: "Uma trilha só sua",
-    text: "A IA monta o caminho de estudo a partir das suas lacunas, sem estudar o que você já sabe.",
+    title: "Decida a conduta",
+    text: "A correção comentada aparece na hora.",
+    Preview: DecisionPreview,
   },
   {
-    icon: Flame,
-    title: "Caso clínico todo dia",
-    text: "Um desafio curto por dia, escolhido para o seu momento.",
-  },
-  {
-    icon: Timer,
-    title: "Sessões curtas",
-    text: "Lâminas, pontos-chave e um caso para decidir, para estudar entre um atendimento e outro.",
+    title: "Veja o seu mapa",
+    text: "Em cada tema, o que você domina e onde há lacuna.",
+    Preview: MapPreview,
   },
 ];
 
-const PASSOS = [
-  {
-    title: "Resolva 3 casos clínicos",
-    text: "Casos curtos de consultório, com a correção comentada na hora.",
-  },
-  {
-    title: "Veja seu primeiro mapa",
-    text: "Em cada tema, o que você já domina e onde há lacuna.",
-  },
-  {
-    title: "Continue o diagnóstico",
-    text: "Salve o mapa e a IA monta a sua trilha a partir dele.",
-  },
+/** O que vem depois de salvar o mapa. */
+const DEPOIS_DO_MAPA = [
+  { icon: RouteIcon, text: "Você estuda só o que ainda falta." },
+  { icon: Flame, text: "Um caso clínico por dia, escolhido para o seu momento." },
+  { icon: Timer, text: "Sessões curtas, entre um atendimento e outro." },
 ];
 
 type CompletarMode = "none" | "checking" | "crm";
 type TrialStatus = "loading" | "ready" | "error";
-type CtaEvent = "cta_topo" | "cta_meio" | "cta_fixo";
+type CtaEvent = "cta_topo" | "cta_meio" | "cta_fim" | "cta_fixo";
 
 function comPrazo<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -170,13 +159,23 @@ function comPrazo<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-function PageHeader({ showLogin = true }: { showLogin?: boolean }) {
+/** Cabeçalho. Na página inicial fica por cima da imagem do topo (`overlay`). */
+function PageHeader({
+  showLogin = true,
+  overlay = false,
+}: {
+  showLogin?: boolean;
+  overlay?: boolean;
+}) {
   return (
-    <header className="border-b border-border/60">
+    <header className={overlay ? "absolute inset-x-0 top-0 z-10" : "border-b border-border/60"}>
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-5 md:h-16 md:px-6">
         <img src="/brand/logo-doutiva.png" alt="Doutiva" className="h-8 w-auto md:h-10" />
         {showLogin && (
-          <Link to="/auth" className="text-sm text-muted-foreground hover:text-foreground">
+          <Link
+            to="/auth"
+            className={`text-sm hover:text-foreground ${overlay ? "text-foreground/80" : "text-muted-foreground"}`}
+          >
             Entrar
           </Link>
         )}
@@ -189,7 +188,16 @@ function MedicosPage() {
   const navigate = useNavigate();
   const loadTrialCases = useServerFn(getTrialCases);
 
-  const [subtitle, setSubtitle] = useState(SUBTITULO_PADRAO);
+  // O anúncio de origem vem na URL (utm_content), então já vale na página enviada pelo servidor:
+  // título de apoio e imagem certos desde o primeiro quadro, sem troca depois de carregar.
+  const search = Route.useSearch() as Record<string, unknown>;
+  const contentFromUrl =
+    typeof search["utm_content"] === "string" ? search["utm_content"].trim() : "";
+  const [storedContent, setStoredContent] = useState("");
+  const contentKey = contentFromUrl || storedContent;
+  const subtitle = SUBTITULOS_POR_CONTEUDO[contentKey] ?? SUBTITULO_PADRAO;
+  const hero = HERO_POR_CONTEUDO[contentKey] ?? HERO_ESCOLA;
+
   const [completarMode, setCompletarMode] = useState<CompletarMode>("none");
 
   const [trialCases, setTrialCases] = useState<TrialCasePublic[]>([]);
@@ -201,6 +209,7 @@ function MedicosPage() {
 
   const topCtaRef = useRef<HTMLButtonElement | null>(null);
   const midCtaRef = useRef<HTMLButtonElement | null>(null);
+  const endCtaRef = useRef<HTMLButtonElement | null>(null);
   const loadSeq = useRef(0);
 
   const view: "landing" | "trial" | "result" = !trialState.open
@@ -219,11 +228,8 @@ function MedicosPage() {
 
   useEffect(() => {
     captureUtm();
-    const params = new URLSearchParams(window.location.search);
-    const utmContent = (params.get("utm_content") ?? getUtm()["utm_content"] ?? "").trim();
-    if (utmContent && SUBTITULOS_POR_CONTEUDO[utmContent]) {
-      setSubtitle(SUBTITULOS_POR_CONTEUDO[utmContent]);
-    }
+    // Sem utm_content na URL (visita que continuou navegando), vale o anúncio guardado na sessão.
+    setStoredContent((getUtm()["utm_content"] ?? "").trim());
     trackMeta("ViewContent");
   }, []);
 
@@ -349,7 +355,7 @@ function MedicosPage() {
       frame = 0;
       const banner = document.querySelector("[data-cookie-banner]");
       const limit = banner ? banner.getBoundingClientRect().top : window.innerHeight;
-      const visible = [topCtaRef.current, midCtaRef.current].some((el) => {
+      const visible = [topCtaRef.current, midCtaRef.current, endCtaRef.current].some((el) => {
         if (!el) return false;
         const rect = el.getBoundingClientRect();
         return rect.height > 0 && rect.top >= 0 && rect.bottom <= limit;
@@ -417,8 +423,9 @@ function MedicosPage() {
   const showMobileStickyBar = view === "landing" && !ctaInView;
 
   return (
-    <div className="min-h-screen bg-background">
-      <PageHeader />
+    <div className="relative min-h-screen bg-background">
+      {/* Na página inicial o cabeçalho fica por cima da imagem do topo. */}
+      <PageHeader overlay={view === "landing"} />
 
       {view === "trial" && (
         <main className="mx-auto max-w-2xl px-5 py-6 md:px-6 md:py-12">
@@ -491,148 +498,218 @@ function MedicosPage() {
       )}
 
       {view === "landing" && (
-        <main className="mx-auto grid max-w-6xl gap-9 px-5 py-7 md:grid-cols-[1fr_400px] md:items-start md:gap-x-12 md:gap-y-10 md:px-6 md:py-16">
-          <section className="md:col-start-1 md:row-start-1">
-            <span className="inline-flex items-center gap-2 rounded-sm border border-gold/40 px-3 py-1 text-[10px] uppercase tracking-[0.25em] text-gold">
-              <ShieldCheck className="h-3.5 w-3.5" /> Exclusivo para médicos
-            </span>
-            <h1 className="mt-4 font-serif text-3xl leading-[1.12] tracking-tight sm:text-4xl md:mt-6 md:text-5xl">
-              A escola do médico do futuro
-            </h1>
-            <p className="mt-2.5 font-serif text-xl leading-snug text-gold md:mt-3 md:text-2xl">
-              {subtitle}
-            </p>
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground md:mt-5 md:text-lg">
-              Resolva 3 casos clínicos em {DURACAO_TESTE} e veja seu primeiro mapa de lacunas. Você
-              começa agora, sem preencher nada.
-            </p>
+        <main>
+          {/* Topo: a imagem do anúncio, o título e o botão do teste, tudo na primeira tela. */}
+          <section className="relative isolate flex min-h-[min(calc(100svh_-_5.5rem),42rem)] flex-col overflow-hidden md:min-h-[40rem]">
+            <div className="absolute inset-x-0 top-0 -z-10 h-[68%] md:inset-y-0 md:left-[30%] md:h-full">
+              <picture className="contents">
+                <source media="(min-width: 768px)" srcSet={hero.desktop} type="image/webp" />
+                <img
+                  src={hero.mobile}
+                  alt=""
+                  width={hero.width}
+                  height={hero.height}
+                  fetchPriority="high"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              </picture>
+              {/* Véus: escurecem atrás do cabeçalho e fundem a imagem com o fundo da página. */}
+              <div className="absolute inset-0 bg-[linear-gradient(to_bottom,oklch(0.13_0.012_260/0.62)_0%,oklch(0.13_0.012_260/0.06)_34%,oklch(0.13_0.012_260/0.5)_68%,oklch(0.13_0.012_260)_100%)] md:hidden" />
+              <div className="absolute inset-0 hidden bg-[linear-gradient(to_right,oklch(0.13_0.012_260)_0%,oklch(0.13_0.012_260/0.5)_38%,oklch(0.13_0.012_260/0.12)_100%)] md:block" />
+              <div className="absolute inset-x-0 bottom-0 hidden h-40 bg-gradient-to-t from-background to-transparent md:block" />
+            </div>
 
-            <Button
-              ref={topCtaRef}
-              type="button"
-              onClick={() => openTrial("cta_topo")}
-              className="mt-5 h-12 w-full px-6 text-base sm:w-auto"
-            >
-              {TEXTO_CTA}
-            </Button>
+            <div className="mx-auto mt-auto w-full max-w-6xl px-5 pb-10 pt-24 md:my-auto md:px-6 md:pb-16 md:pt-28">
+              <div className="relative max-w-xl">
+                {/* No celular o texto sobe por cima da imagem: este véu garante a leitura. */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-x-5 -bottom-10 -top-14 -z-10 bg-[linear-gradient(to_bottom,oklch(0.13_0.012_260/0)_0%,oklch(0.13_0.012_260/0.6)_4.5rem,oklch(0.13_0.012_260/0.92)_9.5rem,oklch(0.13_0.012_260)_14rem)] md:hidden"
+                />
+                <span className="inline-flex items-center gap-2 rounded-sm border border-gold/45 bg-background/45 px-3 py-1 text-[10px] uppercase tracking-[0.25em] text-gold backdrop-blur-sm">
+                  <ShieldCheck className="h-3.5 w-3.5" /> Exclusivo para médicos
+                </span>
+                <h1 className="mt-4 text-balance font-display text-[2.15rem] font-bold leading-[1.06] sm:text-5xl md:mt-6 md:text-6xl">
+                  A escola do médico do futuro
+                </h1>
+                <p className="mt-3 text-balance font-serif text-lg leading-snug text-gold md:text-2xl">
+                  {subtitle}
+                </p>
+                <p className="mt-3.5 max-w-lg text-[15px] leading-relaxed text-foreground/75 md:mt-5 md:text-lg">
+                  Resolva 3 casos clínicos em {DURACAO_TESTE} e veja seu primeiro mapa de lacunas.
+                  Você começa agora, sem preencher nada.
+                </p>
 
-            <ul className="mt-9 grid gap-5 md:mt-10 md:gap-6">
-              {HIGHLIGHTS.map(({ icon: Icon, title, text }) => (
-                <li key={title} className="flex gap-3.5 md:gap-4">
-                  <Icon className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
-                  <div>
-                    <p className="font-medium">{title}</p>
-                    <p className="text-sm text-muted-foreground">{text}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
+                <Button
+                  ref={topCtaRef}
+                  type="button"
+                  onClick={() => openTrial("cta_topo")}
+                  className="mt-5 h-12 w-full px-7 text-base font-semibold sm:w-auto md:mt-7"
+                >
+                  {TEXTO_CTA}
+                </Button>
+              </div>
+            </div>
           </section>
 
-          <aside
+          {/* Como funciona: os 3 passos, cada um com a miniatura da tela. */}
+          <section
             aria-labelledby="como-funciona-titulo"
-            className="rounded-sm border border-border/70 bg-card/60 p-5 md:sticky md:top-8 md:col-start-2 md:row-span-2 md:row-start-1 md:p-7"
+            className="mx-auto max-w-6xl px-5 py-12 md:px-6 md:py-20"
           >
-            <p className="text-[10px] uppercase tracking-[0.25em] text-gold">Como funciona</p>
-            <h2 id="como-funciona-titulo" className="mt-1.5 font-serif text-2xl leading-snug">
+            <h2
+              id="como-funciona-titulo"
+              className="font-serif text-[1.7rem] leading-tight md:text-4xl"
+            >
               3 casos, um primeiro mapa
             </h2>
-            <ol className="mt-4 space-y-3.5">
-              {PASSOS.map((passo, idx) => (
-                <li key={passo.title} className="flex gap-3">
-                  <span
-                    aria-hidden="true"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-gold/50 text-xs font-medium text-gold"
-                  >
-                    {idx + 1}
-                  </span>
-                  <div>
-                    <p className="font-medium leading-snug">{passo.title}</p>
-                    <p className="mt-0.5 text-sm text-muted-foreground">{passo.text}</p>
+            <p className="mt-2 text-sm text-muted-foreground md:text-base">Leva {DURACAO_TESTE}.</p>
+
+            <ol className="mt-8 grid gap-10 md:mt-10 md:grid-cols-3 md:gap-8">
+              {PASSOS.map(({ title, text, Preview }, idx) => (
+                <li key={title} className="flex flex-col">
+                  <div className="flex items-start gap-3.5">
+                    <span
+                      aria-hidden="true"
+                      className="font-display text-4xl leading-[0.9] text-gold tabular-nums"
+                    >
+                      {idx + 1}
+                    </span>
+                    <div>
+                      <h3 className="text-lg leading-snug">{title}</h3>
+                      <p className="mt-0.5 text-sm text-muted-foreground">{text}</p>
+                    </div>
+                  </div>
+                  <div className="mt-4 md:mt-5">
+                    <Preview />
                   </div>
                 </li>
               ))}
             </ol>
-            <Button
-              ref={midCtaRef}
-              type="button"
-              onClick={() => openTrial("cta_meio")}
-              className="mt-5 h-12 w-full text-base"
-            >
-              {TEXTO_CTA}
-            </Button>
-            <p className="mt-2.5 text-center text-xs text-muted-foreground">
-              Leva {DURACAO_TESTE}.
-            </p>
-          </aside>
 
-          <section className="max-w-xl space-y-8 md:col-start-1 md:row-start-2">
-            {MOSTRAR_TELAS && (
-              <div className="space-y-4">
-                <h2 className="font-serif text-2xl">Veja como funciona</h2>
-                <div className="grid gap-4 md:grid-cols-3">
-                  {TELAS_PRODUTO.map((tela) => (
-                    <figure
-                      key={tela.src}
-                      className="overflow-hidden rounded-sm border border-border/70 bg-card/60"
-                    >
+            <div className="mt-9 md:mt-12 md:text-center">
+              <Button
+                ref={midCtaRef}
+                type="button"
+                onClick={() => openTrial("cta_meio")}
+                className="h-12 w-full px-7 text-base font-semibold sm:w-auto"
+              >
+                {TEXTO_CTA}
+              </Button>
+            </div>
+          </section>
+
+          {/* Depois do mapa: a trilha. */}
+          <section
+            aria-labelledby="depois-titulo"
+            className="relative isolate overflow-hidden border-y border-border/50"
+          >
+            <div className="relative -z-10 h-60 md:absolute md:inset-y-0 md:right-0 md:h-auto md:w-[58%]">
+              <picture className="contents">
+                <source
+                  media="(min-width: 768px)"
+                  srcSet="/medicos/faixa-decisao-d.webp"
+                  type="image/webp"
+                />
+                <img
+                  src="/medicos/faixa-decisao-m.webp"
+                  alt=""
+                  width={900}
+                  height={661}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              </picture>
+              <div className="absolute inset-0 bg-[linear-gradient(to_bottom,oklch(0.13_0.012_260/0.15)_0%,oklch(0.13_0.012_260/0.35)_55%,oklch(0.13_0.012_260)_100%)] md:hidden" />
+              <div className="absolute inset-0 hidden bg-[linear-gradient(to_right,oklch(0.13_0.012_260)_0%,oklch(0.13_0.012_260/0.45)_40%,oklch(0.13_0.012_260/0.1)_100%)] md:block" />
+            </div>
+
+            <div className="mx-auto max-w-6xl px-5 pb-12 md:px-6 md:py-24">
+              <div className="-mt-12 max-w-md md:mt-0">
+                <h2
+                  id="depois-titulo"
+                  className="text-balance font-serif text-[1.7rem] leading-tight md:text-4xl"
+                >
+                  Depois, a IA monta a sua trilha
+                </h2>
+                <ul className="mt-5 space-y-3.5">
+                  {DEPOIS_DO_MAPA.map(({ icon: Icon, text }) => (
+                    <li key={text} className="flex items-start gap-3">
+                      <Icon className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
+                      <span className="text-[15px] leading-snug text-foreground/90">{text}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-6 text-sm text-muted-foreground">
+                  Primeira trilha disponível:{" "}
+                  <span className="text-foreground">Peptídeos na Medicina de Precisão</span>{" "}
+                  (gratuita, sem cartão).
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {MOSTRAR_CURADORIA && CURADORIA.length > 0 && (
+            <section className="mx-auto max-w-6xl space-y-3 px-5 py-12 md:px-6">
+              <h2 className="font-serif text-xl">Quem está por trás</h2>
+              <p className="text-xs uppercase tracking-[0.2em] text-gold">Curadoria médica</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {CURADORIA.slice(0, 2).map((curador) => (
+                  <div
+                    key={`${curador.nome}-${curador.crm}`}
+                    className="flex items-center gap-3 rounded-sm border border-border/70 bg-card/60 p-3"
+                  >
+                    {curador.foto && (
                       <img
-                        src={tela.src}
-                        alt={tela.caption}
-                        width={tela.width}
-                        height={tela.height}
+                        src={curador.foto}
+                        alt={curador.nome}
+                        width={48}
+                        height={48}
                         loading="lazy"
-                        className="h-auto w-full object-cover"
+                        className="h-12 w-12 shrink-0 rounded-full object-cover"
                       />
-                      <figcaption className="border-t border-border/60 px-3 py-2 text-xs text-muted-foreground">
-                        {tela.caption}
-                      </figcaption>
-                    </figure>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <p className="text-sm text-muted-foreground">
-              Primeira trilha disponível:{" "}
-              <span className="text-foreground">Peptídeos na Medicina de Precisão</span> (gratuita,
-              sem cartão).
-            </p>
-
-            {MOSTRAR_CURADORIA && CURADORIA.length > 0 && (
-              <div className="space-y-3">
-                <h2 className="font-serif text-xl">Quem está por trás</h2>
-                <p className="text-xs uppercase tracking-[0.2em] text-gold">Curadoria médica</p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {CURADORIA.slice(0, 2).map((curador) => (
-                    <div
-                      key={`${curador.nome}-${curador.crm}`}
-                      className="flex items-center gap-3 rounded-sm border border-border/70 bg-card/60 p-3"
-                    >
-                      {curador.foto && (
-                        <img
-                          src={curador.foto}
-                          alt={curador.nome}
-                          width={48}
-                          height={48}
-                          loading="lazy"
-                          className="h-12 w-12 shrink-0 rounded-full object-cover"
-                        />
-                      )}
-                      <div className="min-w-0 text-xs">
-                        <p className="truncate font-medium text-foreground">{curador.nome}</p>
-                        <p className="text-muted-foreground">{curador.crm}</p>
-                        <p className="truncate text-muted-foreground">{curador.especialidade}</p>
-                      </div>
+                    )}
+                    <div className="min-w-0 text-xs">
+                      <p className="truncate font-medium text-foreground">{curador.nome}</p>
+                      <p className="text-muted-foreground">{curador.crm}</p>
+                      <p className="truncate text-muted-foreground">{curador.especialidade}</p>
                     </div>
-                  ))}
-                </div>
+                  </div>
+                ))}
               </div>
-            )}
+            </section>
+          )}
 
-            <p className="border-l border-gold/30 pl-4 text-sm text-muted-foreground">
-              Conteúdo baseado em diretrizes e literatura, com referências em cada aula.
-            </p>
+          {/* Fecho: o mesmo botão, para quem leu até o fim. */}
+          <section className="relative isolate overflow-hidden">
+            <img
+              src="/medicos/fecho-dna.webp"
+              alt=""
+              width={1200}
+              height={670}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 -z-10 h-full w-full object-cover opacity-70"
+            />
+            <div className="absolute inset-0 -z-10 bg-[linear-gradient(to_bottom,oklch(0.13_0.012_260)_0%,oklch(0.13_0.012_260/0.45)_45%,oklch(0.13_0.012_260)_100%)]" />
+            <div className="mx-auto max-w-6xl px-5 py-14 text-center md:px-6 md:py-24">
+              <h2 className="text-balance font-serif text-[1.7rem] leading-tight md:text-4xl">
+                Comece pelo primeiro caso
+              </h2>
+              <p className="mx-auto mt-2.5 max-w-md text-sm text-muted-foreground">
+                Conteúdo baseado em diretrizes e literatura, com referências em cada aula.
+              </p>
+              <Button
+                ref={endCtaRef}
+                type="button"
+                onClick={() => openTrial("cta_fim")}
+                className="mt-6 h-12 w-full px-7 text-base font-semibold sm:w-auto"
+              >
+                {TEXTO_CTA}
+              </Button>
+            </div>
           </section>
         </main>
       )}
