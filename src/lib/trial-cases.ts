@@ -6,6 +6,18 @@ import {
 import type { DailyCase } from "@/lib/daily-case";
 
 export const TRIAL_CASE_COUNT = 3;
+
+/**
+ * Casos de entrada do teste da página /medicos, na ordem em que aparecem.
+ * São os três de clínica geral: pós-infarto, força muscular no idoso e DM2 com doença renal.
+ * Ficam de fora os casos sobre produtos sem registro comprados online, porque a página recebe o
+ * tráfego dos anúncios.
+ * Enquanto as três chaves forem de casos embutidos ("static-N"), o teste não lê o banco: a página
+ * mostra sempre estes casos, com o banco no ar ou não. Para usar aulas publicadas, troque pelas
+ * chaves (ids) das aulas; lista vazia volta à escolha automática de 3 temas distintos.
+ * TODO(Juliano): confirmar ou trocar os 3 casos de entrada.
+ */
+export const TRIAL_CASE_KEYS: readonly string[] = ["static-4", "static-5", "static-9"];
 export const TRIAL_CACHE_TTL_MS = 10 * 60 * 1000;
 export const TRIAL_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 export const TRIAL_RATE_LIMIT_MAX = 30;
@@ -29,7 +41,12 @@ export type TrialCasePublic = {
 export type TrialGradeResult = {
   correct: boolean;
   correctOption: number;
+  /** Why the correct option is right: its rationale (plain text) or, without one, the lesson's teaching note. */
   explanation: string;
+  /** True only when `explanation` is the teaching note, which is written in markdown. */
+  explanationIsMarkdown: boolean;
+  /** Why the picked option falls short (plain text). Empty when the answer is correct. */
+  pickedRationale: string;
 };
 
 export type TopicMeta = {
@@ -141,7 +158,8 @@ export function resolveTrialTheme(
     }
   }
 
-  const fallbackLabel = item.lessonTitle?.trim() || item.courseTitle?.trim() || "Raciocínio clínico";
+  const fallbackLabel =
+    item.lessonTitle?.trim() || item.courseTitle?.trim() || "Raciocínio clínico";
   return {
     theme: fallbackLabel,
     themeKey: slugifyTheme(fallbackLabel) || item.key,
@@ -212,6 +230,50 @@ export function selectTrialCases(
   return selected;
 }
 
+/**
+ * Returns the configured entry cases when every one of them is a built-in case, in the configured
+ * order; otherwise null. A full set means the trial can be served without reading the database.
+ */
+export function pickBuiltInTrialCases(
+  builtIn: readonly DailyCase[],
+  fixedKeys: readonly string[],
+  count = TRIAL_CASE_COUNT,
+): DailyCase[] | null {
+  const picked: DailyCase[] = [];
+  for (const rawKey of fixedKeys) {
+    if (picked.length >= count) break;
+    const key = rawKey.trim();
+    if (!key || picked.some((item) => item.key === key)) continue;
+    const found = builtIn.find((item) => item.key === key);
+    if (!found) return null;
+    picked.push(found);
+  }
+  return picked.length >= count ? picked : null;
+}
+
+/** Slot of the correct option for the 1st, 2nd and 3rd trial case (C, A, D with four options). */
+const CORRECT_SLOT_BY_POSITION: readonly number[] = [2, 0, 3];
+
+/**
+ * Lessons tend to keep the correct option in the same slot, which a physician notices after
+ * two cases in a row. Rotates each case's options so the correct slot varies across the trial.
+ * Option texts are untouched, and the result depends only on the position of the case in the
+ * trial, so every server instance serves and grades the same order.
+ */
+export function arrangeTrialOptions(cases: readonly TrialCaseRecord[]): TrialCaseRecord[] {
+  return cases.map((item, position) => {
+    const options = item.c.options;
+    const total = options.length;
+    const current = options.findIndex((o) => o.correct);
+    if (total < 2 || current < 0) return item;
+    const target = CORRECT_SLOT_BY_POSITION[position % CORRECT_SLOT_BY_POSITION.length] % total;
+    const shift = (target - current + total) % total;
+    if (shift === 0) return item;
+    const rotated = options.map((_, idx) => options[(idx - shift + total) % total]);
+    return { ...item, c: { ...item.c, options: rotated } };
+  });
+}
+
 /** Redact a TrialCaseRecord so answer keys, rationales, and teaching never leave the server. */
 export function toPublicTrialCase(item: TrialCaseRecord): TrialCasePublic {
   return {
@@ -255,13 +317,18 @@ export function gradeActiveTrialCase(
   }
   const grade = gradeClinicalCase(match.c, option);
   const correctOption = grade.options.findIndex((o) => o.correct);
-  const correctRationale = correctOption >= 0 ? grade.options[correctOption]?.rationale?.trim() : "";
-  const explanation = correctRationale || grade.teaching?.trim() || "";
+  const correctRationale =
+    correctOption >= 0 ? grade.options[correctOption]?.rationale?.trim() : "";
+  const teaching = grade.teaching?.trim() || "";
+  const explanation = correctRationale || teaching;
+  const pickedRationale = grade.correct ? "" : (grade.options[option]?.rationale?.trim() ?? "");
 
   return {
     correct: grade.correct,
     correctOption,
     explanation,
+    explanationIsMarkdown: !correctRationale && teaching.length > 0,
+    pickedRationale,
   };
 }
 
