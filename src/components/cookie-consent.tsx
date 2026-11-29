@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { getConsent, loadMetaPixel, setConsent, trackingEnabled } from "@/lib/tracking";
 
@@ -28,9 +28,41 @@ export function subscribeCookieBanner(listener: (open: boolean) => void) {
   };
 }
 
+/**
+ * Altura do aviso, publicada como variável CSS para que barras fixas no rodapé (ex.: o botão da
+ * página de médicos no celular) fiquem logo acima dele em vez de escondidas atrás.
+ */
+const BANNER_HEIGHT_VAR = "--cookie-banner-h";
+
 /** Banner de cookies de medição. Só aparece se houver Pixel configurado e sem escolha anterior. */
 export function CookieConsent() {
   const [open, setOpen] = useState(false);
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const el = bannerRef.current;
+    const root = document.documentElement;
+    if (!el) return;
+
+    const publish = () => {
+      root.style.setProperty(
+        BANNER_HEIGHT_VAR,
+        `${Math.ceil(el.getBoundingClientRect().height)}px`,
+      );
+    };
+    publish();
+
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(publish) : null;
+    observer?.observe(el);
+    window.addEventListener("resize", publish);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", publish);
+      root.style.removeProperty(BANNER_HEIGHT_VAR);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!trackingEnabled()) return;
@@ -51,6 +83,8 @@ export function CookieConsent() {
 
   return (
     <div
+      ref={bannerRef}
+      data-cookie-banner=""
       role="dialog"
       aria-live="polite"
       aria-label="Cookies de medição"
