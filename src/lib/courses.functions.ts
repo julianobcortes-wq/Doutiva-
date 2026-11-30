@@ -139,20 +139,25 @@ export const getCourseBySlug = createServerFn({ method: "GET" })
     const access = accessForCourse(course.slug as string, status);
     const locked = access === "locked";
 
-    // Locked courses: keep syllabus metadata, strip session payloads.
-    const lessonsOut = locked
-      ? safeLessons.map((l) => ({
+    // Embedded decks are resolved here, only for lessons this user may open.
+    // The browser receives slides + redacted case. Answer keys stay on the server.
+    const { shapeStudentLesson } = await import("@/lib/server/resolve-rich");
+    const rawById = new Map((lessons ?? []).map((l) => [l.id, l]));
+    const lessonsOut = safeLessons.map((l) => {
+      const raw = rawById.get(l.id);
+      return shapeStudentLesson(
+        {
           ...l,
-          content: null,
-          key_points: null,
-          refs: null,
-          slides: null,
-          clinical_case: null,
-          quick_ref: null,
-          video_url: null,
-          has_monograph: false,
-        }))
-      : safeLessons;
+          position: raw?.position ?? l.position,
+          slides: raw?.slides,
+          clinical_case: raw?.clinical_case,
+          quick_ref: raw?.quick_ref ?? null,
+        },
+        course.slug as string,
+        locked ? "locked" : "full",
+        hasMono.has(l.id),
+      );
+    });
 
     return {
       ...course,
@@ -173,7 +178,7 @@ export const getLessonMonograph = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => {
     const { data: lesson, error } = await context.supabase
       .from("lessons")
-      .select("id, title, monograph, refs, quick_ref, courses!inner(slug)")
+      .select("id, title, position, slides, clinical_case, monograph, refs, quick_ref, courses!inner(slug)")
       .eq("id", data.lessonId)
       .maybeSingle();
     if (error) throw error;
@@ -186,12 +191,32 @@ export const getLessonMonograph = createServerFn({ method: "GET" })
         throw new Error("Monografia disponível em Protocolos.");
       }
     }
+    let monograph = (lesson.monograph as string | null) ?? "";
+    let quickRef = (lesson.quick_ref as string | null) ?? "";
+    // DB columns override the built-in files. Files fill only what the row left empty.
+    if (courseSlug && (!monograph.trim() || !quickRef.trim())) {
+      const { resolveRich } = await import("@/lib/server/resolve-rich");
+      const rich = resolveRich(
+        {
+          position: lesson.position as number,
+          slides: lesson.slides,
+          clinical_case: lesson.clinical_case,
+          monograph,
+          quick_ref: quickRef,
+        },
+        courseSlug,
+      );
+      if (rich) {
+        if (!monograph.trim()) monograph = rich.monograph ?? "";
+        if (!quickRef.trim()) quickRef = rich.quickRef ?? "";
+      }
+    }
     return {
       id: lesson.id as string,
       title: lesson.title as string,
-      monograph: (lesson.monograph as string | null) ?? "",
+      monograph,
       refs: (lesson.refs as { citation: string; url?: string }[] | null) ?? [],
-      quickRef: (lesson.quick_ref as string | null) ?? "",
+      quickRef,
     };
   });
 

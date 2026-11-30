@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import type { Json } from "@/integrations/supabase/types";
-import { resolveRich, toCase } from "@/content/lesson-normalize";
+import { toCase } from "@/content/lesson-normalize";
 import { resolveIsAdmin } from "@/lib/faculty-access";
 
 type Ctx = { supabase: any; userId: string; claims?: { email?: string | null } };
@@ -127,6 +127,7 @@ export const studioGetLesson = createServerFn({ method: "GET" })
     } catch {
       /* keys table may not exist until migration 0014 */
     }
+    const { resolveRich } = await import("@/lib/server/resolve-rich");
     const rich = resolveRich(lesson, course.slug);
     return { lesson, course, rich };
   });

@@ -64,7 +64,7 @@ export async function loadFullClinicalCase(lesson: LessonRow): Promise<ClinicalC
   // Legacy rows not yet split / built-in course files (peptides) as fallback.
   if (publicCase?.options.some((o) => o.correct)) return publicCase;
   const course = Array.isArray(lesson.courses) ? lesson.courses[0] : lesson.courses;
-  const { resolveRich } = await import("@/content/lesson-normalize");
+  const { resolveRich } = await import("@/lib/server/resolve-rich");
   return resolveRich(lesson, course?.slug ?? "")?.clinicalCase ?? publicCase;
 }
 
