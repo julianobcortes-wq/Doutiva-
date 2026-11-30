@@ -46,7 +46,7 @@ async function lessonContext(
     .eq("id", lessonId)
     .maybeSingle();
   if (!lesson) return null;
-  const { resolveRich } = await import("@/content/lesson-normalize");
+  const { resolveRich } = await import("@/lib/server/resolve-rich");
   const slug = (lesson.courses as { slug?: string } | null)?.slug ?? "";
   const rich = resolveRich(lesson, slug);
   const richCtx = rich

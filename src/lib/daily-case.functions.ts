@@ -1,15 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import {
-  loadDailyCasesForGrading,
-  toPublicDailyCase,
-  type PublicDailyCase,
-} from "@/lib/daily-case";
 import { gradeClinicalCase, type CaseGradeResult } from "@/lib/clinical-case-public";
-import {
-  pickPersonalDailyCase,
-  recordCaseOutcome,
-} from "@/lib/brain/preceptor-session.server";
+import { accessForCourse } from "@/lib/freemium";
+import type { PublicDailyCase } from "@/lib/daily-case";
 import type { ConfidenceLabel } from "@/lib/brain/types";
 
 export type PersonalPublicCase = PublicDailyCase & {
@@ -22,6 +15,8 @@ export type PersonalPublicCase = PublicDailyCase & {
 export const getTodayCase = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<PersonalPublicCase> => {
+    const { toPublicDailyCase } = await import("@/lib/daily-case");
+    const { pickPersonalDailyCase } = await import("@/lib/brain/preceptor-session.server");
     const pick = await pickPersonalDailyCase(context.supabase as any, context.userId);
     return {
       ...toPublicDailyCase(pick.daily),
@@ -35,7 +30,7 @@ export const getTodayCase = createServerFn({ method: "GET" })
 export const listReviewCases = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<PublicDailyCase[]> => {
-    const { loadDailyCases } = await import("@/lib/daily-case");
+    const { loadDailyCases, toPublicDailyCase } = await import("@/lib/daily-case");
     const cases = await loadDailyCases(context.supabase as any);
     const real = cases.filter((c) => !c.key.startsWith("static-"));
     return (real.length ? real : cases).map(toPublicDailyCase);
@@ -62,6 +57,10 @@ export const answerDailyCase = createServerFn({ method: "POST" })
     },
   )
   .handler(async ({ data, context }) => {
+    const { loadDailyCasesForGrading } = await import("@/lib/daily-case");
+    const { pickPersonalDailyCase, recordCaseOutcome } = await import(
+      "@/lib/brain/preceptor-session.server"
+    );
     const cases = await loadDailyCasesForGrading(context.supabase as any);
     const pick = await pickPersonalDailyCase(context.supabase as any, context.userId);
     const match =
@@ -156,6 +155,7 @@ export const answerReviewCase = createServerFn({ method: "POST" })
     return { caseKey: input.caseKey.slice(0, 100), option: input.option };
   })
   .handler(async ({ data, context }): Promise<CaseGradeResult> => {
+    const { loadDailyCasesForGrading } = await import("@/lib/daily-case");
     const cases = await loadDailyCasesForGrading(context.supabase as any);
     const match = cases.find((c) => c.key === data.caseKey);
     if (!match) throw new Error("Caso não encontrado.");
@@ -172,6 +172,25 @@ export const gradeLessonCase = createServerFn({ method: "POST" })
     return { lessonId: input.lessonId, option: input.option };
   })
   .handler(async ({ data, context }): Promise<CaseGradeResult> => {
+    const { data: lesson, error } = await context.supabase
+      .from("lessons")
+      .select("id, courses!inner(slug)")
+      .eq("id", data.lessonId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!lesson) throw new Error("Aula não encontrada.");
+    const slugRel = (lesson as { courses?: { slug?: string } | { slug?: string }[] }).courses;
+    const courseSlug = Array.isArray(slugRel) ? slugRel[0]?.slug : slugRel?.slug;
+    if (courseSlug) {
+      const { data: sub } = await (context.supabase as { from: (t: string) => any })
+        .from("user_subscriptions")
+        .select("status")
+        .eq("user_id", context.userId)
+        .maybeSingle();
+      if (accessForCourse(courseSlug, (sub?.status as string | undefined) ?? null) === "locked") {
+        throw new Error("Caso disponível em Protocolos.");
+      }
+    }
     const { gradeLessonById } = await import("@/lib/lesson-case-keys.server");
     return gradeLessonById(data.lessonId, data.option, context.supabase as any);
   });

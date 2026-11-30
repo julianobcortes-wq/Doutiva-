@@ -21,8 +21,8 @@ import { LessonTutor } from "@/components/lesson-tutor";
 import { gradeLessonCase } from "@/lib/daily-case.functions";
 import { getLessonMonograph } from "@/lib/courses.functions";
 import { awardSessionBeat, type BeatAwardResult, type SessionBeat } from "@/lib/progress.functions";
-import { toPublicClinicalCase, type CaseGradeResult, type PublicClinicalCase } from "@/lib/clinical-case-public";
-import type { RichLesson } from "@/content/lesson-types";
+import type { CaseGradeResult, PublicClinicalCase } from "@/lib/clinical-case-public";
+import type { PublicRichLesson } from "@/lib/public-lesson";
 import { nextReview, addDays } from "@/lib/review";
 import { supabase } from "@/integrations/supabase/client";
 import { refreshProgress, useProgress } from "@/lib/use-progress";
@@ -42,7 +42,7 @@ type Props = {
   durationMinutes?: number | null;
   keyPoints?: string[] | null;
   refs?: Ref[];
-  rich: RichLesson;
+  rich: PublicRichLesson;
   hasMonograph?: boolean;
   enrolled: boolean;
   alreadyDone: boolean;
@@ -114,7 +114,7 @@ export function LessonPlayer({
   const gradeFn = useServerFn(gradeLessonCase);
   const monoFn = useServerFn(getLessonMonograph);
   const awardFn = useServerFn(awardSessionBeat);
-  const publicCase: PublicClinicalCase | null = hasCase ? toPublicClinicalCase(rich.clinicalCase) : null;
+  const publicCase: PublicClinicalCase | null = hasCase ? rich.clinicalCase : null;
 
   // Reset session only when the lesson changes — never on parent re-renders.
   useEffect(() => {

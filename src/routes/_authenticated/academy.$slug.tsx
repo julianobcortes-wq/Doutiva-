@@ -9,7 +9,6 @@ import { getCourseBySlug, enrollInCourse, toggleLessonComplete } from "@/lib/cou
 import { courseCoverSrc } from "@/lib/course-cover";
 import { LessonMarkdown } from "@/components/lesson-markdown";
 import { LessonPlayer } from "@/components/lesson-player";
-import { resolveRich } from "@/content/lesson-normalize";
 import { ArrowLeft, BookOpen, CheckCircle2, Circle, Clock, FlaskConical, ListTree, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { refreshProgress } from "@/lib/use-progress";
@@ -100,7 +99,7 @@ function CoursePage() {
   const total = course.lessons.length;
   const pct = total ? Math.round((done / total) * 100) : 0;
   const refs = (lesson?.refs as Ref[] | null) ?? [];
-  const rich = lesson ? resolveRich(lesson, course.slug) : null;
+  const rich = !locked && lesson?.rich ? lesson.rich : null;
   const cover = courseCoverSrc(course.cover_url as string | null, course.slug as string);
 
   const select = (id: string) => {

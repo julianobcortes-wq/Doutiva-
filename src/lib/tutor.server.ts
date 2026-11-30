@@ -77,7 +77,7 @@ export async function handleTutor(request: Request) {
     .maybeSingle();
   if (!lesson) return new Response("Aula não encontrada", { status: 404 });
 
-  const { resolveRich } = await import("@/content/lesson-normalize");
+  const { resolveRich } = await import("@/lib/server/resolve-rich");
   const slug = (lesson.courses as { slug?: string } | null)?.slug ?? "";
   const rich = resolveRich(lesson, slug);
   const richCtx = rich

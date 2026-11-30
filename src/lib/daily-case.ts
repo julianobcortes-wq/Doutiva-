@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { peptidesLessons, PEPTIDES_SLUG } from "@/content/peptides";
-import { toCase, resolveRich } from "@/content/lesson-normalize";
+import { toCase } from "@/content/lesson-normalize";
+import { resolveRich } from "@/lib/server/resolve-rich";
 import type { ClinicalCase } from "@/content/lesson-types";
 import { toPublicClinicalCase, type PublicClinicalCase } from "@/lib/clinical-case-public";
 
